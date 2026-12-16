@@ -1,0 +1,81 @@
+name: Build & publish image
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Override version, an MCR tag in 3.0.<YYYYMMDD> form (otherwise derived from tag, falling back to VERSION file)'
+        required: false
+      publish:
+        description: 'If false, skip upload + CF purge (PR / dry-run validation)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  id-token: write   # cosign keyless via GitHub OIDC
+
+jobs:
+  resolve-version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      upstream_url: ${{ steps.blob.outputs.url }}
+      upstream_sha256: ${{ steps.blob.outputs.sha256 }}
+      decompress: ${{ steps.blob.outputs.decompress }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6
+      - id: v
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -n "${{ inputs.version }}" ]]; then
+            v="${{ inputs.version }}"
+          elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            v="${GITHUB_REF#refs/tags/v}"
+          elif [[ -f VERSION ]]; then
+            v=$(tr -d '[:space:]' < VERSION)
+          else
+            echo "::error::no version provided and no VERSION file found"
+            exit 1
+          fi
+          if [[ ! "$v" =~ ^3\.0\.[0-9]{8}$ ]]; then
+            echo "::error::version '$v' is not an MCR tag in the 3.0.<YYYYMMDD> form (e.g. 3.0.20261207)"
+            exit 1
+          fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "Resolved: version=$v"
+
+      # The base image is an OCI artifact on MCR: resolve the VHDX layer of
+      # linux/amd64 to a plain blob URL, its decompress mode and its digest, which is the
+      # mandatory SHA-256 the shared build checks the download against.
+      - id: blob
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash build/resolve-blob.sh "${{ steps.v.outputs.version }}" amd64 >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: resolve-version
+    name: Build
+    uses: open-img-cloud/.github/.github/workflows/build-libguestfs-image.yml@main
+    with:
+      os_name: azure-linux-3
+      version: ${{ needs.resolve-version.outputs.version }}
+      # `uefi` in the name: the upstream disk is Hyper-V Gen2 (GPT + ESP, no
+      # BIOS boot partition), the smoke test boots it with OVMF.
+      output_filename: 'azure-linux-{version}-uefi-x86_64.qcow2'
+      upstream_url: ${{ needs.resolve-version.outputs.upstream_url }}
+      upstream_sha256: ${{ needs.resolve-version.outputs.upstream_sha256 }}
+      # vhdx or vhdx.xz, from the layer title (resolve-blob.sh).
+      decompress: ${{ needs.resolve-version.outputs.decompress }}
+      customize_script: build/customize.sh
+      run_sysprep: true
+      sparsify_compress: true
+      runtime_smoke_login_user: azurelinux
+      publish: ${{ inputs.publish == true || github.event_name == 'push' }}
+      sync_latest: true
+    secrets: inherit
