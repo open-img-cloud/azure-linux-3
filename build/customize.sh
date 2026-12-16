@@ -17,6 +17,8 @@
 #     /boot/grub2/grub.cfg, and in GRUB_CMDLINE_LINUX for later regenerations
 #   - generic initramfs with the virtio drivers (90-oic-virtio.conf): the
 #     upstream one is host-only for Hyper-V and cannot find a virtio disk
+#   - networkd fallback DHCP on every ethernet interface (99-oic-dhcp.network,
+#     as in the Gentoo image) and systemd-resolved when shipped
 #   - systemd-networkd-wait-online: any one link, 90 s at most
 #     (wait-online-oic.conf); upstream waits for all links with no limit
 #   - explicit default user `azurelinux` in 99_oic-distro.cfg (passwordless
@@ -101,6 +103,10 @@ virt-customize -a "$QCOW2" \
   --run-command 'grep -q "console=ttyS0" /boot/grub2/grub.cfg || sed -i -E "s/^([[:space:]]*linux[[:space:]].*[^ ])[[:space:]]*$/\\1 console=tty0 console=ttyS0,115200n8/" /boot/grub2/grub.cfg' \
   --run-command 'grep -qE "^[[:space:]]*linux[[:space:]].*console=ttyS0" /boot/grub2/grub.cfg' \
   --run-command 'grep -q "console=ttyS0" /etc/default/grub || sed -i -E "s/^GRUB_CMDLINE_LINUX=\"([^\"]*)\"/GRUB_CMDLINE_LINUX=\"\\1 console=tty0 console=ttyS0,115200n8\"/" /etc/default/grub' \
+  --mkdir /etc/systemd/network \
+  --copy-in "$HERE/config/99-oic-dhcp.network:/etc/systemd/network/" \
+  --run-command 'systemctl enable systemd-networkd.service' \
+  --run-command 'if [ -f /usr/lib/systemd/system/systemd-resolved.service ]; then systemctl enable systemd-resolved.service && ln -sf /run/systemd/resolve/stub-resolv.conf /etc/resolv.conf; fi' \
   --mkdir /etc/systemd/system/systemd-networkd-wait-online.service.d \
   --copy-in "$HERE/config/wait-online-oic.conf:/etc/systemd/system/systemd-networkd-wait-online.service.d/" \
   --mkdir /etc/cloud/cloud.cfg.d \

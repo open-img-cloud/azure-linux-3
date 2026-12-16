@@ -1,0 +1,8 @@
+# openimages.cloud: fallback DHCP on every ethernet interface (same as the
+# Gentoo image). cloud-init writes the OpenStack network configuration with
+# a lower number, which wins; this file only matters when it does not.
+[Match]
+Type=ether
+
+[Network]
+DHCP=yes
