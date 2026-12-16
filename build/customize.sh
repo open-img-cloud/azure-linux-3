@@ -85,7 +85,6 @@ virt-customize -a "$QCOW2" --no-network \
   --run-command 'echo "--- /boot"; find /boot -maxdepth 4 2>/dev/null | head -60' \
   --run-command 'echo "--- BLS entries"; for f in /boot/loader/entries/*.conf /boot/efi/loader/entries/*.conf; do [ -f "$f" ] && { echo "$f"; cat "$f"; }; done; true' \
   --run-command 'echo "--- grub.cfg (linux lines)"; grep -nE "^[[:space:]]*linux|kernelopts|set .*cmdline" /boot/grub2/grub.cfg || true; echo "--- grubenv"; cat /boot/grub2/grubenv 2>/dev/null | grep -v "^#" || true' \
-  --run-command 'echo "--- systemd-networkd"; for f in /etc/systemd/network/* /usr/lib/systemd/network/*.network; do [ -f "$f" ] && { echo "## $f"; grep -vE "^[[:space:]]*(#|$)" "$f"; }; done; systemctl cat systemd-networkd-wait-online.service 2>/dev/null | grep -E "^(#|ExecStart|Timeout)"; ls /etc/systemd/system/systemd-networkd-wait-online.service.d 2>/dev/null; echo "## cloud.cfg renderers"; grep -rhE "renderers|network:" /etc/cloud/cloud.cfg /etc/cloud/cloud.cfg.d/ 2>/dev/null; true' \
   --run-command 'echo "--- repos"; grep -HE "^(\[|enabled|gpgcheck|repo_gpgcheck|gpgkey|baseurl)" /etc/yum.repos.d/*.repo || true'
 
 # shellcheck disable=SC2016  # $u expands in the guest shell, not here
@@ -108,5 +107,19 @@ virt-customize -a "$QCOW2" \
   --copy-in "$HERE/config/99_oic-distro.cfg:/etc/cloud/cloud.cfg.d/" \
   --run-command 'rm -rf /var/cache/tdnf/* /var/cache/dnf/* /var/lib/waagent /tmp/* /var/tmp/*' \
   --selinux-relabel
+
+# Network configuration as shipped and as customized (host side, always
+# printed in the build log).
+echo "--- network configuration"
+guestfish --ro -a "$QCOW2" -i <<'GF' || true
+-glob ls /etc/systemd/network
+-glob cat /etc/systemd/network/*
+-glob ls /usr/lib/systemd/network
+-cat /etc/cloud/cloud.cfg
+-glob cat /etc/cloud/cloud.cfg.d/*
+-glob ls /etc/systemd/system/multi-user.target.wants
+-glob ls /etc/sysconfig/network-scripts
+-cat /etc/default/grub
+GF
 
 echo "[customize] done"
