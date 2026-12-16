@@ -18,9 +18,11 @@
 #   - explicit default user `azurelinux` in 99_oic-distro.cfg (passwordless
 #     sudo, SSH key only), IMAGE_STANDARDS.md section C
 #
-# Azure Linux 3 uses tdnf. The minimal image has no release package for
-# $releasever, so it is passed explicitly (3.0); without it the repository
-# URL 404s. Repository metadata (repo_gpgcheck) and packages (gpgcheck) stay
+# Azure Linux 3 uses tdnf, whose repogpgcheck plugin verifies the repository
+# metadata against root's GnuPG keyring. azurelinux-repos fills it in %post
+# (gpg --import MICROSOFT-RPM-GPG-KEY), but the minimal-os image ships it
+# empty ("repo md signature check: No public key"): the key is imported
+# first. Metadata (repo_gpgcheck) and packages (gpgcheck) stay
 # signature-checked, and the build fails if a repository turns gpgcheck off. --selinux-relabel only acts when the guest has an
 # SELinux policy.
 #
@@ -50,17 +52,11 @@ virt-customize -a "$QCOW2" --no-network \
   --run-command 'echo "--- BLS entries"; for f in /boot/loader/entries/*.conf /boot/efi/loader/entries/*.conf; do [ -f "$f" ] && { echo "$f"; cat "$f"; }; done; true' \
   --run-command 'echo "--- grub.cfg (linux lines)"; grep -nE "^[[:space:]]*linux|kernelopts|set .*cmdline" /boot/grub2/grub.cfg || true; echo "--- grubenv"; cat /boot/grub2/grubenv 2>/dev/null | grep -v "^#" || true' \
   --run-command 'echo "--- repos"; grep -HE "^(\[|enabled|gpgcheck|repo_gpgcheck|gpgkey|baseurl)" /etc/yum.repos.d/*.repo || true'
-# Repository reachability and signing key (tdnf metadata sync fails on 3.0).
-# shellcheck disable=SC2016  # $U and $f expand in the guest shell
-virt-customize -a "$QCOW2" \
-  --run-command 'U=https://packages.microsoft.com/azurelinux/3.0/prod/base/x86_64/repodata; for f in repomd.xml repomd.xml.asc repomd.xml.key; do echo "--- HEAD $f"; curl -sSI "$U/$f" 2>&1 | head -3; done; true' \
-  --run-command 'echo "--- signer of repomd.xml.asc"; curl -fsS https://packages.microsoft.com/azurelinux/3.0/prod/base/x86_64/repodata/repomd.xml.asc -o /tmp/r.asc && gpg --list-packets /tmp/r.asc 2>&1 | grep -i keyid; true' \
-  --run-command 'echo "--- shipped key"; gpg --show-keys --with-colons /etc/pki/rpm-gpg/MICROSOFT-RPM-GPG-KEY 2>&1 | grep -E "^(pub|fpr|uid)" ; ls /etc/pki/rpm-gpg/; rpm -q gpg-pubkey; true' \
-  --run-command 'echo "--- tdnf verbose"; tdnf --releasever=3.0 -v makecache 2>&1 | tail -15; true'
 
 # shellcheck disable=SC2016  # $u expands in the guest shell, not here
 virt-customize -a "$QCOW2" \
   --run-command 'if grep -hE "^gpgcheck[[:space:]]*=[[:space:]]*0" /etc/yum.repos.d/*.repo; then echo "a repository has gpgcheck=0" >&2; exit 1; fi' \
+  --run-command 'gpg --batch --import /etc/pki/rpm-gpg/MICROSOFT-RPM-GPG-KEY' \
   --run-command 'tdnf --releasever=3.0 install -y cloud-init cloud-utils-growpart qemu-guest-agent openssh-server sudo' \
   --run-command 'rpm -q cloud-init cloud-utils-growpart qemu-guest-agent openssh-server' \
   --run-command 'if rpm -q WALinuxAgent >/dev/null 2>&1; then tdnf --releasever=3.0 remove -y WALinuxAgent; fi' \
