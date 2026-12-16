@@ -22,6 +22,7 @@
 #     --link, since run-command sees a read-only resolv.conf)
 #   - systemd-networkd-wait-online: any one link, 90 s at most
 #     (wait-online-oic.conf); upstream waits for all links with no limit
+#   - sshd: public key only (50-oic-sshd.conf, keyboard-interactive off)
 #   - explicit default user `azurelinux` in 99_oic-distro.cfg (passwordless
 #     sudo, SSH key only), IMAGE_STANDARDS.md section C
 #
@@ -104,6 +105,10 @@ virt-customize -a "$QCOW2" \
   --run-command 'grep -q "console=ttyS0" /boot/grub2/grub.cfg || sed -i -E "s/^([[:space:]]*linux[[:space:]].*[^ ])[[:space:]]*$/\\1 console=tty0 console=ttyS0,115200n8/" /boot/grub2/grub.cfg' \
   --run-command 'grep -qE "^[[:space:]]*linux[[:space:]].*console=ttyS0" /boot/grub2/grub.cfg' \
   --run-command 'grep -q "console=ttyS0" /etc/default/grub || sed -i -E "s/^GRUB_CMDLINE_LINUX=\"([^\"]*)\"/GRUB_CMDLINE_LINUX=\"\\1 console=tty0 console=ttyS0,115200n8\"/" /etc/default/grub' \
+  --mkdir /etc/ssh/sshd_config.d \
+  --copy-in "$HERE/config/50-oic-sshd.conf:/etc/ssh/sshd_config.d/" \
+  --run-command 'grep -q "^Include /etc/ssh/sshd_config.d/\*.conf" /etc/ssh/sshd_config || sed -i "1i Include /etc/ssh/sshd_config.d/*.conf" /etc/ssh/sshd_config' \
+  --run-command 'grep -q "^Include /etc/ssh/sshd_config.d/\*.conf" /etc/ssh/sshd_config' \
   --mkdir /etc/systemd/network \
   --copy-in "$HERE/config/99-oic-dhcp.network:/etc/systemd/network/" \
   --run-command 'systemctl enable systemd-networkd.service' \
