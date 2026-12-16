@@ -42,6 +42,14 @@ fi
 
 echo "[customize] target: $QCOW2"
 
+# Diagnostic (host side): every file the 3.0 base repository metadata points to.
+REPO_URL=https://packages.microsoft.com/azurelinux/3.0/prod/base/x86_64
+echo "--- repomd.xml"
+curl -fsS "$REPO_URL/repodata/repomd.xml" | tee /tmp/repomd.xml | grep -oE '(type="[^"]+"|href="[^"]+")' | paste - - || true
+grep -oE 'href="[^"]+"' /tmp/repomd.xml | cut -d'"' -f2 | while read -r href; do
+  printf '%s %s\n' "$(curl -sS -o /dev/null -w '%{http_code}' -I "$REPO_URL/$href")" "$href"
+done
+
 # Boot layout of the upstream disk, logged for every build (cheap, and the
 # first thing to read when the serial console step below fails).
 # shellcheck disable=SC2016  # $f expands in the guest shell, not here
