@@ -12,13 +12,16 @@
 #     cloud-init.service with cloud-init-main and cloud-init-network
 #   - qemu-guest-agent: filesystem freeze for snapshots, IP reporting
 #   - WALinuxAgent removed if present: it would fight cloud-init outside Azure
-#   - serial console on ttyS0. GRUB2 + BLS, no grubby upstream: the args go
-#     in the BLS entry, /etc/kernel/cmdline (kernel-install, later kernels)
-#     and GRUB_CMDLINE_LINUX in /etc/default/grub
+#   - serial console on ttyS0. Azure Linux 3: GRUB2 without BLS entries and
+#     without grub2-mkconfig: the args go on the linux lines of the shipped
+#     /boot/grub2/grub.cfg, and in GRUB_CMDLINE_LINUX for later regenerations
 #   - explicit default user `azurelinux` in 99_oic-distro.cfg (passwordless
 #     sudo, SSH key only), IMAGE_STANDARDS.md section C
 #
-# Azure Linux 3 uses tdnf. --selinux-relabel only acts when the guest has an
+# Azure Linux 3 uses tdnf. Its repogpgcheck plugin fails in the image
+# ("repo md signature check: No public key"), so it is disabled for the
+# install; every package is still verified against the RPM keys
+# (gpgcheck), and the build fails if a repository turns gpgcheck off. --selinux-relabel only acts when the guest has an
 # SELinux policy.
 #
 # The org-wide cloud-init policy drop-in (datasource_list, disable_root,
@@ -44,19 +47,21 @@ virt-customize -a "$QCOW2" --no-network \
   --run-command 'echo "--- boot packages"; rpm -qa | grep -Ei "^(grub|shim|systemd-boot|systemd-ukify|kernel|dracut|grubby)" | sort' \
   --run-command 'echo "--- /etc/kernel/cmdline"; cat /etc/kernel/cmdline 2>/dev/null || echo none; echo "--- /etc/default/grub"; cat /etc/default/grub 2>/dev/null || echo none' \
   --run-command 'echo "--- /boot"; find /boot -maxdepth 4 2>/dev/null | head -60' \
-  --run-command 'echo "--- BLS entries"; for f in /boot/loader/entries/*.conf /boot/efi/loader/entries/*.conf; do [ -f "$f" ] && { echo "$f"; cat "$f"; }; done; true'
+  --run-command 'echo "--- BLS entries"; for f in /boot/loader/entries/*.conf /boot/efi/loader/entries/*.conf; do [ -f "$f" ] && { echo "$f"; cat "$f"; }; done; true' \
+  --run-command 'echo "--- grub.cfg (linux lines)"; grep -nE "^[[:space:]]*linux|kernelopts|set .*cmdline" /boot/grub2/grub.cfg || true; echo "--- grubenv"; cat /boot/grub2/grubenv 2>/dev/null | grep -v "^#" || true' \
+  --run-command 'echo "--- repos"; grep -HE "^(\[|enabled|gpgcheck|repo_gpgcheck|gpgkey)" /etc/yum.repos.d/*.repo || true'
 
 # shellcheck disable=SC2016  # $u expands in the guest shell, not here
 virt-customize -a "$QCOW2" \
-  --run-command 'tdnf install -y cloud-init cloud-utils-growpart qemu-guest-agent openssh-server sudo' \
+  --run-command 'if grep -hE "^gpgcheck[[:space:]]*=[[:space:]]*0" /etc/yum.repos.d/*.repo; then echo "a repository has gpgcheck=0" >&2; exit 1; fi' \
+  --run-command 'tdnf install -y --disableplugin=tdnfrepogpgcheck cloud-init cloud-utils-growpart qemu-guest-agent openssh-server sudo' \
   --run-command 'rpm -q cloud-init cloud-utils-growpart qemu-guest-agent openssh-server' \
-  --run-command 'if rpm -q WALinuxAgent >/dev/null 2>&1; then tdnf remove -y WALinuxAgent; fi' \
+  --run-command 'if rpm -q WALinuxAgent >/dev/null 2>&1; then tdnf remove -y --disableplugin=tdnfrepogpgcheck WALinuxAgent; fi' \
   --run-command 'for u in cloud-init-local cloud-init-main cloud-init-network cloud-init cloud-config cloud-final; do if [ -f /usr/lib/systemd/system/$u.service ]; then systemctl enable $u.service; fi; done' \
   --run-command 'systemctl enable sshd.service qemu-guest-agent.service' \
-  --run-command 'for f in /boot/loader/entries/*.conf; do grep -q "console=ttyS0" "$f" || sed -i -E "s/^(options .*[^ ]) *$/\\1 console=tty0 console=ttyS0,115200n8/" "$f"; done' \
-  --run-command 'grep -q "console=ttyS0" /boot/loader/entries/*.conf' \
-  --run-command 'if [ -f /etc/kernel/cmdline ]; then grep -q "console=ttyS0" /etc/kernel/cmdline || sed -i -E "1s/ *$/ console=tty0 console=ttyS0,115200n8/" /etc/kernel/cmdline; fi' \
-  --run-command 'grep -q "^GRUB_CMDLINE_LINUX=" /etc/default/grub || echo "GRUB_CMDLINE_LINUX=\"console=tty0 console=ttyS0,115200n8\"" >> /etc/default/grub' \
+  --run-command 'grep -q "console=ttyS0" /boot/grub2/grub.cfg || sed -i -E "s/^([[:space:]]*linux[[:space:]].*[^ ])[[:space:]]*$/\\1 console=tty0 console=ttyS0,115200n8/" /boot/grub2/grub.cfg' \
+  --run-command 'grep -qE "^[[:space:]]*linux[[:space:]].*console=ttyS0" /boot/grub2/grub.cfg' \
+  --run-command 'grep -q "console=ttyS0" /etc/default/grub || sed -i -E "s/^GRUB_CMDLINE_LINUX=\"([^\"]*)\"/GRUB_CMDLINE_LINUX=\"\\1 console=tty0 console=ttyS0,115200n8\"/" /etc/default/grub' \
   --mkdir /etc/cloud/cloud.cfg.d \
   --copy-in "$HERE/config/99_oic-distro.cfg:/etc/cloud/cloud.cfg.d/" \
   --run-command 'rm -rf /var/cache/tdnf/* /var/cache/dnf/* /var/lib/waagent /tmp/* /var/tmp/*' \
