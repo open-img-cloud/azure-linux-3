@@ -59,6 +59,7 @@ virt-customize -a "$QCOW2" --no-network \
   --run-command 'echo "--- /boot"; find /boot -maxdepth 4 2>/dev/null | head -60' \
   --run-command 'echo "--- BLS entries"; for f in /boot/loader/entries/*.conf /boot/efi/loader/entries/*.conf; do [ -f "$f" ] && { echo "$f"; cat "$f"; }; done; true' \
   --run-command 'echo "--- grub.cfg (linux lines)"; grep -nE "^[[:space:]]*linux|kernelopts|set .*cmdline" /boot/grub2/grub.cfg || true; echo "--- grubenv"; cat /boot/grub2/grubenv 2>/dev/null | grep -v "^#" || true' \
+  --run-command 'echo "--- tdnf config"; rpm -q tdnf; ls -la /etc/tdnf /etc/tdnf/* 2>&1; grep -rvhE "^[[:space:]]*(#|$)" /etc/tdnf 2>/dev/null; env | grep -i proxy; true' \
   --run-command 'echo "--- repos"; grep -HE "^(\[|enabled|gpgcheck|repo_gpgcheck|gpgkey|baseurl)" /etc/yum.repos.d/*.repo || true'
 
 # shellcheck disable=SC2016  # $u expands in the guest shell, not here
