@@ -17,6 +17,8 @@
 #     /boot/grub2/grub.cfg, and in GRUB_CMDLINE_LINUX for later regenerations
 #   - generic initramfs with the virtio drivers (90-oic-virtio.conf): the
 #     upstream one is host-only for Hyper-V and cannot find a virtio disk
+#   - systemd-networkd-wait-online: any one link, 90 s at most
+#     (wait-online-oic.conf); upstream waits for all links with no limit
 #   - explicit default user `azurelinux` in 99_oic-distro.cfg (passwordless
 #     sudo, SSH key only), IMAGE_STANDARDS.md section C
 #
@@ -83,6 +85,7 @@ virt-customize -a "$QCOW2" --no-network \
   --run-command 'echo "--- /boot"; find /boot -maxdepth 4 2>/dev/null | head -60' \
   --run-command 'echo "--- BLS entries"; for f in /boot/loader/entries/*.conf /boot/efi/loader/entries/*.conf; do [ -f "$f" ] && { echo "$f"; cat "$f"; }; done; true' \
   --run-command 'echo "--- grub.cfg (linux lines)"; grep -nE "^[[:space:]]*linux|kernelopts|set .*cmdline" /boot/grub2/grub.cfg || true; echo "--- grubenv"; cat /boot/grub2/grubenv 2>/dev/null | grep -v "^#" || true' \
+  --run-command 'echo "--- systemd-networkd"; for f in /etc/systemd/network/* /usr/lib/systemd/network/*.network; do [ -f "$f" ] && { echo "## $f"; grep -vE "^[[:space:]]*(#|$)" "$f"; }; done; systemctl cat systemd-networkd-wait-online.service 2>/dev/null | grep -E "^(#|ExecStart|Timeout)"; ls /etc/systemd/system/systemd-networkd-wait-online.service.d 2>/dev/null; echo "## cloud.cfg renderers"; grep -rhE "renderers|network:" /etc/cloud/cloud.cfg /etc/cloud/cloud.cfg.d/ 2>/dev/null; true' \
   --run-command 'echo "--- repos"; grep -HE "^(\[|enabled|gpgcheck|repo_gpgcheck|gpgkey|baseurl)" /etc/yum.repos.d/*.repo || true'
 
 # shellcheck disable=SC2016  # $u expands in the guest shell, not here
@@ -99,6 +102,8 @@ virt-customize -a "$QCOW2" \
   --run-command 'grep -q "console=ttyS0" /boot/grub2/grub.cfg || sed -i -E "s/^([[:space:]]*linux[[:space:]].*[^ ])[[:space:]]*$/\\1 console=tty0 console=ttyS0,115200n8/" /boot/grub2/grub.cfg' \
   --run-command 'grep -qE "^[[:space:]]*linux[[:space:]].*console=ttyS0" /boot/grub2/grub.cfg' \
   --run-command 'grep -q "console=ttyS0" /etc/default/grub || sed -i -E "s/^GRUB_CMDLINE_LINUX=\"([^\"]*)\"/GRUB_CMDLINE_LINUX=\"\\1 console=tty0 console=ttyS0,115200n8\"/" /etc/default/grub' \
+  --mkdir /etc/systemd/system/systemd-networkd-wait-online.service.d \
+  --copy-in "$HERE/config/wait-online-oic.conf:/etc/systemd/system/systemd-networkd-wait-online.service.d/" \
   --mkdir /etc/cloud/cloud.cfg.d \
   --copy-in "$HERE/config/99_oic-distro.cfg:/etc/cloud/cloud.cfg.d/" \
   --run-command 'rm -rf /var/cache/tdnf/* /var/cache/dnf/* /var/lib/waagent /tmp/* /var/tmp/*' \
