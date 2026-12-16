@@ -49,7 +49,14 @@ virt-customize -a "$QCOW2" --no-network \
   --run-command 'echo "--- /boot"; find /boot -maxdepth 4 2>/dev/null | head -60' \
   --run-command 'echo "--- BLS entries"; for f in /boot/loader/entries/*.conf /boot/efi/loader/entries/*.conf; do [ -f "$f" ] && { echo "$f"; cat "$f"; }; done; true' \
   --run-command 'echo "--- grub.cfg (linux lines)"; grep -nE "^[[:space:]]*linux|kernelopts|set .*cmdline" /boot/grub2/grub.cfg || true; echo "--- grubenv"; cat /boot/grub2/grubenv 2>/dev/null | grep -v "^#" || true' \
-  --run-command 'echo "--- repos"; grep -HE "^(\[|enabled|gpgcheck|repo_gpgcheck|gpgkey)" /etc/yum.repos.d/*.repo || true'
+  --run-command 'echo "--- repos"; grep -HE "^(\[|enabled|gpgcheck|repo_gpgcheck|gpgkey|baseurl)" /etc/yum.repos.d/*.repo || true'
+# Repository reachability and signing key (tdnf metadata sync fails on 3.0).
+# shellcheck disable=SC2016  # $U and $f expand in the guest shell
+virt-customize -a "$QCOW2" \
+  --run-command 'U=https://packages.microsoft.com/azurelinux/3.0/prod/base/x86_64/repodata; for f in repomd.xml repomd.xml.asc repomd.xml.key; do echo "--- HEAD $f"; curl -sSI "$U/$f" 2>&1 | head -3; done; true' \
+  --run-command 'echo "--- signer of repomd.xml.asc"; curl -fsS https://packages.microsoft.com/azurelinux/3.0/prod/base/x86_64/repodata/repomd.xml.asc -o /tmp/r.asc && gpg --list-packets /tmp/r.asc 2>&1 | grep -i keyid; true' \
+  --run-command 'echo "--- shipped key"; gpg --show-keys --with-colons /etc/pki/rpm-gpg/MICROSOFT-RPM-GPG-KEY 2>&1 | grep -E "^(pub|fpr|uid)" ; ls /etc/pki/rpm-gpg/; rpm -q gpg-pubkey; true' \
+  --run-command 'echo "--- tdnf verbose"; tdnf --releasever=3.0 -v makecache 2>&1 | tail -15; true'
 
 # shellcheck disable=SC2016  # $u expands in the guest shell, not here
 virt-customize -a "$QCOW2" \
