@@ -44,24 +44,32 @@ echo "[customize] target: $QCOW2"
 
 # The minimal-os root partition is 443 MB with 64 MB free: too small for the
 # repository metadata, let alone cloud-init and Python. Grow the disk to 2 GB
-# and its last partition (root, ext4) in place: guestfish keeps the GPT
-# partition GUIDs and the filesystem UUID, which fstab (PARTUUID) and grub.cfg
-# (root=UUID) point to. cloud-init grows it again to the flavor disk at boot.
+# and its last partition (root, ext4) in place. The builder's libguestfs has
+# no gdisk feature, so the GPT work is done with sfdisk on a raw copy: it
+# moves the backup header and resizes the partition keeping its GUID, which
+# fstab (PARTUUID) points to; the ext4 UUID (grub.cfg root=UUID) is untouched.
+# cloud-init grows it again to the flavor disk at boot.
 DISK_SIZE=2G
-qemu-img resize -f qcow2 "$QCOW2" "$DISK_SIZE"
+command -v sfdisk >/dev/null || { echo "::error::sfdisk missing in the builder" >&2; exit 1; }
 last=$(guestfish --ro -a "$QCOW2" run : part-list /dev/sda | awk '/part_num:/{n=$2} END{print n}')
 root=$(guestfish --ro -a "$QCOW2" -i mountpoints | awk -F': ' '$2=="/"{print $1}')
 if [[ "$root" != "/dev/sda$last" ]]; then
   echo "::error::root is $root, not the last partition /dev/sda$last: cannot grow it in place" >&2
   exit 1
 fi
-guestfish -a "$QCOW2" <<EOF
+raw="${QCOW2%.qcow2}.raw"
+qemu-img convert -f qcow2 -O raw "$QCOW2" "$raw"
+truncate -s "$DISK_SIZE" "$raw"
+sfdisk --relocate gpt-bak-std "$raw"
+echo ', +' | sfdisk --no-reread --no-tell-kernel -N "$last" "$raw"
+sfdisk -l "$raw"
+guestfish -a "$raw" <<EOF
 run
-part-expand-gpt /dev/sda
-part-resize /dev/sda $last -1
 e2fsck-f $root
 resize2fs $root
 EOF
+qemu-img convert -f raw -O qcow2 "$raw" "$QCOW2"
+rm -f "$raw"
 echo "[customize] root $root grown to fill $DISK_SIZE"
 
 # Boot layout of the upstream disk, logged for every build (cheap, and the
