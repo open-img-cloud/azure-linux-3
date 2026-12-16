@@ -15,6 +15,8 @@
 #   - serial console on ttyS0. Azure Linux 3: GRUB2 without BLS entries and
 #     without grub2-mkconfig: the args go on the linux lines of the shipped
 #     /boot/grub2/grub.cfg, and in GRUB_CMDLINE_LINUX for later regenerations
+#   - generic initramfs with the virtio drivers (90-oic-virtio.conf): the
+#     upstream one is host-only for Hyper-V and cannot find a virtio disk
 #   - explicit default user `azurelinux` in 99_oic-distro.cfg (passwordless
 #     sudo, SSH key only), IMAGE_STANDARDS.md section C
 #
@@ -89,6 +91,8 @@ virt-customize -a "$QCOW2" \
   --run-command 'gpg --batch --import /etc/pki/rpm-gpg/MICROSOFT-RPM-GPG-KEY' \
   --run-command 'tdnf --releasever=3.0 install -y cloud-init cloud-utils-growpart qemu-guest-agent openssh-server sudo' \
   --run-command 'rpm -q cloud-init cloud-utils-growpart qemu-guest-agent openssh-server' \
+  --copy-in "$HERE/config/90-oic-virtio.conf:/etc/dracut.conf.d/" \
+  --run-command 'for k in /lib/modules/*; do v=${k##*/}; dracut -f "/boot/initramfs-$v.img" "$v"; lsinitrd "/boot/initramfs-$v.img" | grep -q "virtio_blk" || { echo "virtio_blk missing from initramfs $v" >&2; exit 1; }; done' \
   --run-command 'if rpm -q WALinuxAgent >/dev/null 2>&1; then tdnf --releasever=3.0 remove -y WALinuxAgent; fi' \
   --run-command 'for u in cloud-init-local cloud-init-main cloud-init-network cloud-init cloud-config cloud-final; do if [ -f /usr/lib/systemd/system/$u.service ]; then systemctl enable $u.service; fi; done' \
   --run-command 'systemctl enable sshd.service qemu-guest-agent.service' \
