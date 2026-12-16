@@ -42,13 +42,27 @@ fi
 
 echo "[customize] target: $QCOW2"
 
-# Diagnostic (host side): every file the 3.0 base repository metadata points to.
-REPO_URL=https://packages.microsoft.com/azurelinux/3.0/prod/base/x86_64
-echo "--- repomd.xml"
-curl -fsS "$REPO_URL/repodata/repomd.xml" | tee /tmp/repomd.xml | grep -oE '(type="[^"]+"|href="[^"]+")' | paste - - || true
-grep -oE 'href="[^"]+"' /tmp/repomd.xml | cut -d'"' -f2 | while read -r href; do
-  printf '%s %s\n' "$(curl -sS -o /dev/null -w '%{http_code}' -I "$REPO_URL/$href")" "$href"
-done
+# The minimal-os root partition is 443 MB with 64 MB free: too small for the
+# repository metadata, let alone cloud-init and Python. Grow the disk to 2 GB
+# and its last partition (root, ext4) in place: guestfish keeps the GPT
+# partition GUIDs and the filesystem UUID, which fstab (PARTUUID) and grub.cfg
+# (root=UUID) point to. cloud-init grows it again to the flavor disk at boot.
+DISK_SIZE=2G
+qemu-img resize -f qcow2 "$QCOW2" "$DISK_SIZE"
+last=$(guestfish --ro -a "$QCOW2" run : part-list /dev/sda | awk '/part_num:/{n=$2} END{print n}')
+root=$(guestfish --ro -a "$QCOW2" -i mountpoints | awk -F': ' '$2=="/"{print $1}')
+if [[ "$root" != "/dev/sda$last" ]]; then
+  echo "::error::root is $root, not the last partition /dev/sda$last: cannot grow it in place" >&2
+  exit 1
+fi
+guestfish -a "$QCOW2" <<EOF
+run
+part-expand-gpt /dev/sda
+part-resize /dev/sda $last -1
+e2fsck-f $root
+resize2fs $root
+EOF
+echo "[customize] root $root grown to fill $DISK_SIZE"
 
 # Boot layout of the upstream disk, logged for every build (cheap, and the
 # first thing to read when the serial console step below fails).
@@ -59,15 +73,12 @@ virt-customize -a "$QCOW2" --no-network \
   --run-command 'echo "--- /boot"; find /boot -maxdepth 4 2>/dev/null | head -60' \
   --run-command 'echo "--- BLS entries"; for f in /boot/loader/entries/*.conf /boot/efi/loader/entries/*.conf; do [ -f "$f" ] && { echo "$f"; cat "$f"; }; done; true' \
   --run-command 'echo "--- grub.cfg (linux lines)"; grep -nE "^[[:space:]]*linux|kernelopts|set .*cmdline" /boot/grub2/grub.cfg || true; echo "--- grubenv"; cat /boot/grub2/grubenv 2>/dev/null | grep -v "^#" || true' \
-  --run-command 'echo "--- tdnf config"; rpm -q tdnf; ls -la /etc/tdnf /etc/tdnf/* 2>&1; grep -rvhE "^[[:space:]]*(#|$)" /etc/tdnf 2>/dev/null; env | grep -i proxy; true' \
   --run-command 'echo "--- repos"; grep -HE "^(\[|enabled|gpgcheck|repo_gpgcheck|gpgkey|baseurl)" /etc/yum.repos.d/*.repo || true'
 
 # shellcheck disable=SC2016  # $u expands in the guest shell, not here
 virt-customize -a "$QCOW2" \
   --run-command 'if grep -hE "^gpgcheck[[:space:]]*=[[:space:]]*0" /etc/yum.repos.d/*.repo; then echo "a repository has gpgcheck=0" >&2; exit 1; fi' \
   --run-command 'gpg --batch --import /etc/pki/rpm-gpg/MICROSOFT-RPM-GPG-KEY' \
-  --run-command 'echo "--- mounts"; cat /etc/fstab; findmnt -rn -o TARGET,FSTYPE,OPTIONS | grep -vE "^/(proc|sys|dev)" ; ls -ld /var /var/cache /var/cache/tdnf /tmp 2>&1; df -h / /var /tmp 2>&1; true' \
-  --run-command 'echo "--- makecache cachedir=/root/tdnf-cache"; mkdir -p /root/tdnf-cache; tdnf --releasever=3.0 --setopt=cachedir=/root/tdnf-cache makecache 2>&1 | tail -4; find /root/tdnf-cache -type f -printf "%s %p\n" | head; true' \
   --run-command 'tdnf --releasever=3.0 install -y cloud-init cloud-utils-growpart qemu-guest-agent openssh-server sudo' \
   --run-command 'rpm -q cloud-init cloud-utils-growpart qemu-guest-agent openssh-server' \
   --run-command 'if rpm -q WALinuxAgent >/dev/null 2>&1; then tdnf --releasever=3.0 remove -y WALinuxAgent; fi' \
