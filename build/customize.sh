@@ -18,10 +18,10 @@
 #   - explicit default user `azurelinux` in 99_oic-distro.cfg (passwordless
 #     sudo, SSH key only), IMAGE_STANDARDS.md section C
 #
-# Azure Linux 3 uses tdnf. Its repogpgcheck plugin fails in the image
-# ("repo md signature check: No public key"), so it is disabled for the
-# install; every package is still verified against the RPM keys
-# (gpgcheck), and the build fails if a repository turns gpgcheck off. --selinux-relabel only acts when the guest has an
+# Azure Linux 3 uses tdnf. The minimal image has no release package for
+# $releasever, so it is passed explicitly (3.0); without it the repository
+# URL 404s. Repository metadata (repo_gpgcheck) and packages (gpgcheck) stay
+# signature-checked, and the build fails if a repository turns gpgcheck off. --selinux-relabel only acts when the guest has an
 # SELinux policy.
 #
 # The org-wide cloud-init policy drop-in (datasource_list, disable_root,
@@ -54,9 +54,9 @@ virt-customize -a "$QCOW2" --no-network \
 # shellcheck disable=SC2016  # $u expands in the guest shell, not here
 virt-customize -a "$QCOW2" \
   --run-command 'if grep -hE "^gpgcheck[[:space:]]*=[[:space:]]*0" /etc/yum.repos.d/*.repo; then echo "a repository has gpgcheck=0" >&2; exit 1; fi' \
-  --run-command 'tdnf install -y --disableplugin=tdnfrepogpgcheck cloud-init cloud-utils-growpart qemu-guest-agent openssh-server sudo' \
+  --run-command 'tdnf --releasever=3.0 install -y cloud-init cloud-utils-growpart qemu-guest-agent openssh-server sudo' \
   --run-command 'rpm -q cloud-init cloud-utils-growpart qemu-guest-agent openssh-server' \
-  --run-command 'if rpm -q WALinuxAgent >/dev/null 2>&1; then tdnf remove -y --disableplugin=tdnfrepogpgcheck WALinuxAgent; fi' \
+  --run-command 'if rpm -q WALinuxAgent >/dev/null 2>&1; then tdnf --releasever=3.0 remove -y WALinuxAgent; fi' \
   --run-command 'for u in cloud-init-local cloud-init-main cloud-init-network cloud-init cloud-config cloud-final; do if [ -f /usr/lib/systemd/system/$u.service ]; then systemctl enable $u.service; fi; done' \
   --run-command 'systemctl enable sshd.service qemu-guest-agent.service' \
   --run-command 'grep -q "console=ttyS0" /boot/grub2/grub.cfg || sed -i -E "s/^([[:space:]]*linux[[:space:]].*[^ ])[[:space:]]*$/\\1 console=tty0 console=ttyS0,115200n8/" /boot/grub2/grub.cfg' \
