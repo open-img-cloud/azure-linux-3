@@ -66,7 +66,8 @@ virt-customize -a "$QCOW2" --no-network \
 virt-customize -a "$QCOW2" \
   --run-command 'if grep -hE "^gpgcheck[[:space:]]*=[[:space:]]*0" /etc/yum.repos.d/*.repo; then echo "a repository has gpgcheck=0" >&2; exit 1; fi' \
   --run-command 'gpg --batch --import /etc/pki/rpm-gpg/MICROSOFT-RPM-GPG-KEY' \
-  --run-command 'echo "--- makecache"; tdnf --releasever=3.0 makecache 2>&1 | tail -6; echo "--- cache tree"; find /var/cache/tdnf -type f -printf "%s %p\n" 2>/dev/null | head -20; echo "--- makecache without plugin"; tdnf --releasever=3.0 --disableplugin=tdnfrepogpgcheck makecache 2>&1 | tail -6; find /var/cache/tdnf -type f -printf "%s %p\n" 2>/dev/null | head -20; ls /var/log | grep -i tdnf; tail -20 /var/log/tdnf.log 2>/dev/null; true' \
+  --run-command 'echo "--- mounts"; cat /etc/fstab; findmnt -rn -o TARGET,FSTYPE,OPTIONS | grep -vE "^/(proc|sys|dev)" ; ls -ld /var /var/cache /var/cache/tdnf /tmp 2>&1; df -h / /var /tmp 2>&1; true' \
+  --run-command 'echo "--- makecache cachedir=/root/tdnf-cache"; mkdir -p /root/tdnf-cache; tdnf --releasever=3.0 --setopt=cachedir=/root/tdnf-cache makecache 2>&1 | tail -4; find /root/tdnf-cache -type f -printf "%s %p\n" | head; true' \
   --run-command 'tdnf --releasever=3.0 install -y cloud-init cloud-utils-growpart qemu-guest-agent openssh-server sudo' \
   --run-command 'rpm -q cloud-init cloud-utils-growpart qemu-guest-agent openssh-server' \
   --run-command 'if rpm -q WALinuxAgent >/dev/null 2>&1; then tdnf --releasever=3.0 remove -y WALinuxAgent; fi' \
